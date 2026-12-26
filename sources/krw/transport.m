@@ -109,15 +109,26 @@ static NSString *KRWSysctlString(const char *name) {
 static BOOL KRWNeedsH12CloneTransport(void) {
     NSString *machine = KRWSysctlString("hw.machine");
     NSString *build = KRWSysctlString("kern.osversion");
-    // A13 H12 targets need the compiler-clone route: the direct precompiled
-    // loader rejects their carrier at program create.
+    // A13/A14 H12 targets need the compiler-clone route: the direct
+    // precompiled loader rejects their carrier at program create.
+    //
+    // iPhone13,1 (A14) was added on evidence from hardware: a direct run on
+    // 24B156 passed HWX layout, template verification and KASLR disclosure,
+    // then failed at createProgramInstanceForModel:modelToken:modelFilePath:
+    // with "Program load failed - operation not permitted (check
+    // entitlements)" (underlying 0x17 = EPERM). That is the same program
+    // create rejection this function already documents for A13, not an
+    // entitlement fault in the signed app: the KASLR and layout stages that
+    // precede it completed normally.
     return ([machine isEqualToString:@"iPhone12,1"] &&
             [build isEqualToString:@"24B156"]) ||
         ([machine isEqualToString:@"iPhone12,3"] &&
          [build isEqualToString:@"24B156"]) ||
         ([machine isEqualToString:@"iPhone12,8"] &&
          ([build isEqualToString:@"24A446"] ||
-          [build isEqualToString:@"24B156"]));
+          [build isEqualToString:@"24B156"])) ||
+        ([machine isEqualToString:@"iPhone13,1"] &&
+         [build isEqualToString:@"24B156"]);
 }
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
