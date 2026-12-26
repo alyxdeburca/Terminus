@@ -84,8 +84,11 @@ echo "== linking =="
 # GNU ld has no Mach-O support ("unrecognised emulation mode: llvm").
 # Use the LLD Mach-O linker that ships with the xtool Darwin SDK.
 TOOLSET="$HOME/.cache/xtool/darwin-iPhoneOS27.2.xtoolsdk/toolset/bin"
-if   [ -x "$TOOLSET/ld64.lld" ];      then LD64="$TOOLSET/ld64.lld"
-elif [ -x "$TOOLSET/orig/ld64.lld" ]; then LD64="$TOOLSET/orig/ld64.lld"
+# Prefer the real LLD binary over the thin wrapper: the wrapper forwards to an
+# older driver that rejects the 8-byte chained-fixup relocations newer clang
+# emits into __DATA,__cfstring.
+if   [ -x "$TOOLSET/orig/ld64.lld" ]; then LD64="$TOOLSET/orig/ld64.lld"
+elif [ -x "$TOOLSET/ld64.lld" ];      then LD64="$TOOLSET/ld64.lld"
 elif [ -x "$HOME/.local/share/swiftly/toolchains/6.4.1/usr/bin/ld64.lld" ]; then
   LD64="$HOME/.local/share/swiftly/toolchains/6.4.1/usr/bin/ld64.lld"
 else die "no ld64.lld found"; fi
