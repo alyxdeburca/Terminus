@@ -376,7 +376,13 @@ BOOL KRWA14LogDeviceArchitecture(KRWA14CaptureLog logger, NSError **error) {
                 if (strncmp(name, "ane", 3) == 0) {
                     log([NSString stringWithFormat:
                         @"A14_PROP   candidate %s", name]);
-                    if (!node) node = (io_registry_entry_t)svc;
+                    if (node == IO_OBJECT_NULL) {
+                        // Take our own reference: the loop releases `svc`
+                        // below, and using that reference afterwards would be
+                        // a use-after-release.
+                        node = svc;
+                        IOObjectRetain(node);
+                    }
                 }
                 IOObjectRelease(svc);
             }
