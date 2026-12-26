@@ -64,7 +64,6 @@ COMMON=(
   -O2 -DNDEBUG
   -fobjc-arc
   -fmodules
-  -fembed-bitcode-marker
   -mios-version-min=$MIN_IOS
   "${INCLUDES[@]}"
 )
