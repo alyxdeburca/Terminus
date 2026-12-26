@@ -1,4 +1,6 @@
 #import "krw.h"
+// Bring-up diagnostic for the A14-native carrier; see docs in a14_capture.h.
+#import "a14_capture.h"
 
 #import <UIKit/UIKit.h>
 #import <sys/sysctl.h>
@@ -161,6 +163,26 @@ static NSString *SystemValue(const char *name)
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+        // Capture an A14-native carrier before touching the kernel primitive.
+        // This exists because the clone transport discards the compiler's
+        // output, so an A14 artifact cannot be obtained from a normal run.
+        // It needs no kernel primitive and is safe to run on any target.
+        if ([arguments containsObject:@"--a14-capture"]) {
+            [self appendStage:@"A14 CAPTURE"];
+            NSError *captureError = nil;
+            BOOL captured = KRWA14CaptureNativeCarrier(
+                nil, ^(NSString *line) {
+                    [self appendLog:line];
+                }, &captureError);
+            [self append:captured
+                ? @"Captured. Pull the a14-capture-*.hwx files from this app's \
+Documents folder (Files app / AFC) and inspect them with \
+tools/model_building/inspect_desc_extended."
+                : [NSString stringWithFormat:@"Capture failed: %@",
+                    captureError.localizedDescription ?: @"unknown"]];
+            [self finish:captured ? KRWStatusOK : KRWStatusPrimitiveFailed];
+            return;
+        }
         BOOL kaslrOnly = [arguments containsObject:@"--kaslr-only"];
         BOOL standardProofDuringInit =
             [arguments containsObject:@"--krw-proof"];

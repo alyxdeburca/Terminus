@@ -36,6 +36,7 @@ echo "$SDK"
 
 SOURCES=(
   "$REPO/src/main.m"
+  "$REPO/sources/krw/a14_capture.m"
   "$REPO/sources/krw/krw.m"
   "$REPO/sources/krw/krw_api.m"
   "$REPO/sources/krw/hwx_layout.m"
