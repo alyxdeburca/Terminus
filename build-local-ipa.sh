@@ -63,6 +63,7 @@ COMMON=(
   -isysroot "$SDK"
   -O2 -DNDEBUG
   -fobjc-arc
+  -fno-ptrauth-objc-isa
   -fmodules
   -mios-version-min=$MIN_IOS
   "${INCLUDES[@]}"
@@ -103,6 +104,30 @@ echo "  LD64 $LD64"
   -Wl,-platform_version,ios,$MIN_IOS,$MIN_IOS \
   -Wl,-e,_main \
   -o "$APP/Terminus"
+
+# ld64.lld drops the arm64e CPU subtype when writing the output header: the
+# code is compiled for arm64e (input .o files carry CPU_SUBTYPE_ARM64E = 2)
+# but the linked header declares CPU_SUBTYPE_ARM64_ALL = 0. Restore it, and
+# verify rather than assume.
+python3 - "$APP/Terminus" <<'PYEOF'
+import struct, sys
+path = sys.argv[1]
+with open(path, "r+b") as f:
+    hdr = f.read(12)
+    magic, cputype, cpusubtype = struct.unpack("<Iii", hdr)
+    if magic not in (0xfeedfacf, 0xcffaedfe):
+        sys.exit("not a Mach-O 64 file: magic=%08x" % magic)
+    if cputype != 0x0100000c:
+        sys.exit("unexpected cputype: %d" % cputype)
+    f.seek(8)
+    f.write(struct.pack("<i", 2))
+    f.seek(0)
+    check = struct.unpack("<Iii", f.read(12))[2]
+print("cpusubtype: 0 -> %d (CPU_SUBTYPE_ARM64E)" % check)
+PYEOF
+
+echo "== verify =="
+file "$APP/Terminus"
 
 echo "== bundle =="
 cp "$REPO/src/info.plist" "$APP/Info.plist"
