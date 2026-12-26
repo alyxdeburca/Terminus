@@ -6,10 +6,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner label (macos-15 = arm64, macos-15-intel = x86_64)'
+        required: false
+        default: macos-15
 
 jobs:
   build:
-    runs-on: macos-15
+    # Xcode cross-compiles arm64e from either host; the x86_64 pool is used as
+    # a fallback when the arm64 hosted pool is queued out.
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
