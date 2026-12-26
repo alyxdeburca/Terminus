@@ -63,7 +63,12 @@ COMMON=(
   -isysroot "$SDK"
   -O2 -DNDEBUG
   -fobjc-arc
+  # ld64.lld cannot process ARM64_RELOC_AUTHENTICATED_POINTER relocations.
+  # Disabling ptrauth on the ObjC metadata pointers it touches makes clang
+  # emit plain ARM64_RELOC_UNSIGNED instead, which the linker handles.
   -fno-ptrauth-objc-isa
+  -fno-ptrauth-objc-class-ro
+  -fno-ptrauth-objc-interface-sel
   -fmodules
   -mios-version-min=$MIN_IOS
   "${INCLUDES[@]}"
