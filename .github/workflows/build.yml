@@ -1,0 +1,54 @@
+name: Build Terminus (unsigned iOS app)
+
+# Produces an unsigned Terminus .ipa payload for the device targets.
+# The artifact must be signed on-device via SideStore / AltStore before install.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Build Terminus (device, arm64e)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Terminus.xcodeproj \
+            -scheme Terminus \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build \
+            CONFIGURATION_BUILD_DIR="$PWD/build" \
+            | xcbeautify || true
+
+      - name: Locate .app
+        id: app
+        run: |
+          APP=$(find "$PWD/build" -maxdepth 2 -name 'Terminus.app' -type d | head -1)
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          test -n "$APP"
+
+      - name: Package unsigned .ipa
+        run: |
+          APP="${{ steps.app.outputs.app }}"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr Terminus-unsigned.ipa Payload
+          rm -rf Payload
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminus-unsigned-ipa
+          path: Terminus-unsigned.ipa
