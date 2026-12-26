@@ -354,6 +354,84 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroMapCount = 1,
     },
     {
+        // A14 (iPhone13,1) on 27.2.1. Derived off-device from the exact raw
+        // 24B156 iPhone13,1 kernelcache (device_profiles/iphone13,1-24b156.json).
+        // The H11 chain decompiles identically to the runtime-validated A13
+        // row above (property 0x581 plane dispatch and misplaced-write
+        // formula unchanged), so the H12 carrier family and its plane pairs
+        // are carried over pending on-hardware proof. RUN TESTS / --auto
+        // must pass on the exact hardware before this profile is trusted;
+        // until then it may fail at model admission or in cleanup.
+        .identifier = "iphone13,1-24B156",
+        .machine = "iPhone13,1",
+        .build = "24B156",
+        .capabilities = KRWCapabilityBootKCRead |
+            KRWCapabilityBootKCWrite |
+            KRWCapabilityUnalignedBufferIO |
+            KRWCapabilityExactRelayRestore |
+            KRWCapabilityTransientZeroWrite |
+            KRWCapabilityArbitraryMappedRead |
+            KRWCapabilityArbitraryMappedWrite |
+            KRWCapabilityCrossQwordIO |
+            KRWCapabilityCrossPageIO |
+            KRWCapabilityNeighborPreserving |
+            KRWCapabilityPersistentLifecycle,
+        .staticKernelBase = 0xfffffff00700c000ULL,
+        // __LINKINFO begins at 0xfffffff00af4cde8, same measured image
+        // boundary convention as the other 24B156 profiles.
+        .imageSize = 0x3ef8000ULL,
+        // IOMobileGraphicsFamily __DATA + 0x4a28 ring and +0x1ca28 counter,
+        // derived by tools/target_profile.py from the exact kernelcache.
+        .traceRingBase = 0xfffffff00aec1280ULL,
+        .traceRingCounter = 0xfffffff00aed9280ULL,
+        // Final page-aligned 0x3000 bytes of kernel __DATA linker padding;
+        // the segment ends at 0xfffffff00adbc000 where __BOOTDATA begins.
+        .scratchBase = 0xfffffff00adb9000ULL,
+        .scratchSize = 0x3000ULL,
+        .textExecBase = 0xfffffff00a194000ULL,
+        .textExecProbeSize = 0x100000ULL,
+        .hostVMInfo64ControlBase = 0xfffffff00acec0f0ULL,
+        .hostVMInfo64DataBase = 0xfffffff00ad7a650ULL,
+        .hostVMInfo64Size = 0x1a0,
+        // host_statistics64 cache-table slots at the same structural deltas
+        // as every runtime-validated row (+0xF0/+0x28 control, +0x29C/+0x1A0
+        // data). Inferred; hardware proof pending.
+        .bulkReadControlBase = 0xfffffff00acec1e0ULL,
+        .bulkReadDataBase = 0xfffffff00ad7a8ecULL,
+        .bulkReadFlavor = 3,
+        .bulkReadCount = 4,
+        .bulkReadAckControlBase = 0xfffffff00acec118ULL,
+        .bulkReadAckDataBase = 0xfffffff00ad7a7f0ULL,
+        .bulkReadAckFlavor = 5,
+        .bulkReadAckCount = 12,
+        .readPostObjectLinkOffset = 0,
+        .readSinkLowPlane = 235,
+        .readSinkHighPlane = 236,
+        // The A14 device-native sidecar subtype is not kernelcache-derivable;
+        // 3 is the H12-family value carried from the identical A13 chain.
+        .hwxCPUSubtype = 3,
+        .readTemplate = "read_h12_template",
+        .readTemplateSize = 65536,
+        .readTemplateSHA256 =
+            "d877368e572f5f2fb95f4a4597ad199b2cae84e4f7d574418e3272fc045bd20b",
+        .writeTemplate = "write_max_template",
+        .writeTemplateSize = 81920,
+        .writeTemplateSHA256 =
+            "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280",
+        .writeLowPlane = 91,
+        .writeHighPlane = 92,
+        .exactBindVectorOffset = 0x160,
+        .exactWriteTemplate = "write_exact6_template",
+        .exactWriteTemplateSize = 81920,
+        .exactWriteTemplateSHA256 =
+            "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636",
+        .zeroTemplate = "zero_h12_template",
+        .zeroTemplateSize = 65536,
+        .zeroTemplateSHA256 =
+            "f2bd0dbb4838a10763c8ba381cbedc551528b7c7dc40f285e0e1fd6e2fad16dc",
+        .zeroMapCount = 1,
+    },
+    {
         // A20 Pro (iPhone19,2) on 27.0.1.  Every kernel address below comes
         // from the exact 24A446 arm64e.x1 release kernelcache.  The H16 ANE
         // parser's complete caller chain retains the H18 carrier geometry:
