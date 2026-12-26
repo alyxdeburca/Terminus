@@ -22,7 +22,7 @@ jobs:
           set -o pipefail
           xcodebuild \
             -project Terminus.xcodeproj \
-            -scheme Terminus \
+            -target Terminus \
             -configuration Release \
             -sdk iphoneos \
             ARCHS=arm64e \
