@@ -136,7 +136,34 @@ echo "== verify =="
 file "$APP/Terminus"
 
 echo "== bundle =="
-cp "$REPO/src/info.plist" "$APP/Info.plist"
+# src/info.plist is an Xcode template: CFBundleExecutable, CFBundleIdentifier
+# and CFBundleName are $(...) build variables that xcodebuild substitutes.
+# We have no xcodebuild, so substitute them here. Shipping the raw template
+# makes the app unusable: Sideloadly rejects it with bundle_name_missing /
+# "executable_name" and Apple rejects the identifier.
+python3 - "$REPO/src/info.plist" "$APP/Info.plist" "$BUNDLE_ID" <<'PYEOF'
+import plistlib, sys
+src, dst, bundle_id = sys.argv[1], sys.argv[2], sys.argv[3]
+d = plistlib.load(open(src, "rb"))
+subst = {
+    "$(EXECUTABLE_NAME)": "Terminus",
+    "$(PRODUCT_NAME)": "Terminus",
+    "$(PRODUCT_BUNDLE_IDENTIFIER)": bundle_id,
+}
+for k, v in list(d.items()):
+    if isinstance(v, str) and v in subst:
+        d[k] = subst[v]
+d["CFBundleExecutable"] = "Terminus"
+d["CFBundleName"] = "Terminus"
+d["CFBundleIdentifier"] = bundle_id
+missing = [k for k in ("CFBundleExecutable", "CFBundleIdentifier", "CFBundleName")
+           if not d.get(k) or str(d[k]).startswith("$(")]
+if missing:
+    sys.exit("unsubstituted build variables remain: %s" % missing)
+plistlib.dump(d, open(dst, "wb"))
+print("Info.plist: CFBundleIdentifier=%s CFBundleExecutable=%s"
+      % (d["CFBundleIdentifier"], d["CFBundleExecutable"]))
+PYEOF
 for t in "$REPO"/resources/*.hwx; do cp "$t" "$APP/"; done
 printf 'APPL????' > "$APP/PkgInfo"
 
