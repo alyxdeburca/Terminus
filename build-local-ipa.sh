@@ -11,18 +11,35 @@ set -euo pipefail
 
 REPO="${REPO:-$HOME/terminus}"
 OUT="${1:-$HOME/Terminus-local.ipa}"
-SDK="$HOME/.cache/xtool/darwin-iPhoneOS27.2.xtoolsdk/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk"
-CLANG="$HOME/.local/share/swiftly/bin/clang"
+
+# The SDK and compiler are discovered rather than hardcoded, because a normal
+# Xcode-derived SDK tree and a standalone iPhoneOS*.sdk tree put the same
+# headers at different depths. Override either with SDK=... or CLANG=....
+find_sdk() {
+  local c
+  for c in \
+    "${SDK:-}" \
+    "$HOME/.cache/xtool/darwin-iPhoneOS27.2.xtoolsdk/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk" \
+    "$HOME/sdk-dl/sdk/iPhoneOS27.2.sdk"
+  do
+    [ -n "$c" ] && [ -f "$c/SDKSettings.plist" ] && { printf '%s\n' "$c"; return 0; }
+  done
+  # Last resort: any iPhoneOS 27.x SDK already on disk.
+  find "$HOME" -maxdepth 6 -type d -name "iPhoneOS27.*.sdk" \
+       -path "*SDKs*" -print -quit 2>/dev/null
+}
+SDK="$(find_sdk)"
+CLANG="${CLANG:-$(command -v clang)}"
 MIN_IOS="27.0"
 BUNDLE_ID="com.0xjohnny.Terminus"
 
-# The agent shell injects a libstdc++ that breaks swiftlang clang.
+# The agent shell injects a libstdc++ that breaks a swiftlang clang.
 unset LD_LIBRARY_PATH || true
 
 die() { echo "FATAL: $*" >&2; exit 1; }
 
-[ -d "$SDK" ]        || die "iOS SDK not found at $SDK"
-[ -x "$CLANG" ]      || die "clang not found at $CLANG"
+[ -n "$SDK" ] && [ -d "$SDK" ] || die "no iOS SDK found (set SDK=...)"
+[ -n "$CLANG" ] && [ -x "$CLANG" ] || die "no clang found (set CLANG=...)"
 [ -d "$REPO" ]       || die "repo not found at $REPO"
 
 WORK="$(mktemp -d)"
@@ -88,16 +105,19 @@ done
 
 echo "== linking =="
 # GNU ld has no Mach-O support ("unrecognised emulation mode: llvm").
-# Use the LLD Mach-O linker that ships with the xtool Darwin SDK.
+# Use an LLD Mach-O linker. The xtool Darwin SDK ships one; so does the system
+# packaging here, so discover rather than hardcode a single location.
 TOOLSET="$HOME/.cache/xtool/darwin-iPhoneOS27.2.xtoolsdk/toolset/bin"
-# Prefer the real LLD binary over the thin wrapper: the wrapper forwards to an
-# older driver that rejects the 8-byte chained-fixup relocations newer clang
-# emits into __DATA,__cfstring.
-if   [ -x "$TOOLSET/orig/ld64.lld" ]; then LD64="$TOOLSET/orig/ld64.lld"
-elif [ -x "$TOOLSET/ld64.lld" ];      then LD64="$TOOLSET/ld64.lld"
-elif [ -x "$HOME/.local/share/swiftly/toolchains/6.4.1/usr/bin/ld64.lld" ]; then
-  LD64="$HOME/.local/share/swiftly/toolchains/6.4.1/usr/bin/ld64.lld"
-else die "no ld64.lld found"; fi
+LD64=""
+for c in "${LD64_BIN:-}" \
+         "$TOOLSET/orig/ld64.lld" \
+         "$TOOLSET/ld64.lld" \
+         "$(command -v ld64.lld 2>/dev/null)" \
+         "$HOME/.local/share/swiftly/toolchains/6.4.1/usr/bin/ld64.lld"
+do
+  [ -n "$c" ] && [ -x "$c" ] && { LD64="$c"; break; }
+done
+[ -n "$LD64" ] || die "no ld64.lld found (set LD64_BIN=...)"
 echo "  LD64 $LD64"
 
 "$CLANG" "${COMMON[@]}" \
@@ -138,7 +158,7 @@ echo "== bundle =="
 # makes the app unusable: Sideloadly rejects it with bundle_name_missing /
 # "executable_name" and Apple rejects the identifier.
 python3 - "$REPO/src/info.plist" "$APP/Info.plist" "$BUNDLE_ID" <<'PYEOF'
-import plistlib, sys
+import os, plistlib, sys
 src, dst, bundle_id = sys.argv[1], sys.argv[2], sys.argv[3]
 d = plistlib.load(open(src, "rb"))
 subst = {
@@ -152,6 +172,11 @@ for k, v in list(d.items()):
 d["CFBundleExecutable"] = "Terminus"
 d["CFBundleName"] = "Terminus"
 d["CFBundleIdentifier"] = bundle_id
+# xcodebuild derives MinimumOSVersion from IPHONEOS_DEPLOYMENT_TARGET and
+# injects it; a manual bundle has to state it. Without it the app carries no
+# declared floor at all, which is not a configuration App Store or the
+# installer is exercised against.
+d["MinimumOSVersion"] = os.environ.get("MIN_IOS", "27.0")
 # There is no actool in this toolchain, so src/assets.xcassets is never
 # compiled and no icon keys survive. Without them the home screen shows a
 # blank icon. Loose PNGs plus explicit CFBundleIcons fix that with no new
