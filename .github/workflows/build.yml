@@ -8,15 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'Runner label (macos-15 = arm64, macos-15-intel = x86_64; macos-14 is retired and self-cancels)'
+        description: 'Runner label (macos-27 = iOS 27 SDK, required; macos-15/macos-26 lack it)'
         required: false
-        default: macos-15
+        default: macos-27
 
 jobs:
   build:
-    # Xcode cross-compiles arm64e from either host; the x86_64 pool is used as
-    # a fallback when the arm64 hosted pool is queued out.
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    # The project asserts the iOS 27 vm_statistics64 layout (0x1a0 / 0x68) and
+    # targets IPHONEOS_DEPLOYMENT_TARGET=27.0, so it needs an iOS 27 SDK.
+    # macos-15 (Xcode 16.4 / iOS 18.5) and macos-26 (Xcode 26) fail the static
+    # assertions. macos-27 ships Xcode 27.x with the iOS 27 SDK.
+    runs-on: ${{ inputs.runner || 'macos-27' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,6 +29,9 @@ jobs:
       - name: Build Terminus (device, arm64e)
         run: |
           set -o pipefail
+          # No `|| true`: a failed compile must fail the job. The previous
+          # `|| true` let a broken build exit 0, and the Locate step then
+          # packaged a partial .app of resources only into a "green" IPA.
           xcodebuild \
             -project Terminus.xcodeproj \
             -target Terminus \
@@ -37,14 +42,17 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             build \
             CONFIGURATION_BUILD_DIR="$PWD/build" \
-            | xcbeautify || true
+            | xcbeautify
 
       - name: Locate .app
         id: app
         run: |
           APP=$(find "$PWD/build" -maxdepth 2 -name 'Terminus.app' -type d | head -1)
-          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          # Guard against packaging a resources-only stub.
           test -n "$APP"
+          test -f "$APP/Terminus"       || { echo "::error::Terminus executable missing — build did not link"; exit 1; }
+          test -f "$APP/Info.plist"     || { echo "::error::Info.plist missing — not a valid bundle"; exit 1; }
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
 
       - name: Package unsigned .ipa
         run: |
