@@ -16,7 +16,18 @@
 #define BASE_URL @"https://api.appledb.dev/ios/"
 #define ALL_VERSIONS BASE_URL @"main.json.xz"
 
-NSArray *hostsNeedingAuth = @[@"adcdownload.apple.com", @"download.developer.apple.com", @"developer.apple.com"];
+// Built lazily: a file-scope NSArray literal is not a compile-time constant,
+// which Xcode's clang accepts but a stock clang rejects ("initializer element
+// is not a compile-time constant"). Deferring construction keeps the same
+// behaviour and builds under either driver.
+static NSArray *KRGHostsNeedingAuth(void) {
+    static NSArray *hosts;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        hosts = @[@"adcdownload.apple.com", @"download.developer.apple.com", @"developer.apple.com"];
+    });
+    return hosts;
+}
 
 static inline NSString *apiURLForBuild(NSString *osStr, NSString *build) {
     return [NSString stringWithFormat:@"https://api.appledb.dev/ios/%@;%@.json", osStr, build];
@@ -84,7 +95,7 @@ static NSString *bestLinkFromSources(NSArray<NSDictionary<NSString *, id> *> *so
 
         for (NSDictionary<NSString *, id> *link in source[@"links"]) {
             NSURL *url = [NSURL URLWithString:link[@"url"]];
-            if ([hostsNeedingAuth containsObject:url.host]) {
+            if ([KRGHostsNeedingAuth() containsObject:url.host]) {
                 DBGLOG("Skipping link that needs authentication: %s\n", url.absoluteString.UTF8String);
                 continue;
             }
