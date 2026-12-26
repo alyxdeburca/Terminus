@@ -6,6 +6,7 @@
 #import <mach/mach_time.h>
 #import <objc/message.h>
 #import <stdio.h>
+#import <string.h>
 #import <sys/sysctl.h>
 #import <unistd.h>
 
@@ -59,7 +60,7 @@ static NSString *const KRWCloneMLIRBase64 =
     @"L0NvcmUvRmlsZXMvTVBTR3JhcGhVdGlsaXRpZXMubW0ACBUFBQEBCwGLAY0B";
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void);
-
+static BOOL KRWNeedsA14Architecture(void);
 static NSData *KRWH12CloneMLIR(void) {
     static NSData *mlir;
     static dispatch_once_t onceToken;
@@ -73,10 +74,18 @@ static NSData *KRWH12CloneMLIR(void) {
                                           range:NSMakeRange(0,
                                               retargeted.length)];
         if (decoded.length == 1917 && range.location != NSNotFound) {
-            const char replacement[] = "h12g";
+            // The clone's architecture token must be one the target's own H11
+            // driver advertises.  Measured from the exact iPhone13,1 / 24B156
+            // driver string table, the A14 (H11) set is:
+            //     h12  h13  h13g  h14  h14g  h15  h15g  h16  h16g
+            // "h12g" does not appear there at all, so the A13 retarget loads
+            // as an incompatible image (appleneuralengine:59, ENODEV 0x13).
+            // A14 keeps its own generation token, h13g.
+            const char *replacement =
+                KRWNeedsA14Architecture() ? "h13g" : "h12g";
             [retargeted replaceBytesInRange:range
                                   withBytes:replacement
-                                     length:sizeof(replacement) - 1];
+                                     length:strlen(replacement)];
             if (KRWNeedsLegacyMPSDialectVersion() &&
                 retargeted.length > 0x1b) {
                 uint8_t *bytes = retargeted.mutableBytes;
@@ -136,6 +145,14 @@ static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
     // envelope was emitted against 1.3.14 and is rejected as too new.
     return [KRWSysctlString("hw.machine") isEqualToString:@"iPhone12,8"] &&
         [KRWSysctlString("kern.osversion") isEqualToString:@"24A446"];
+}
+
+static BOOL KRWNeedsA14Architecture(void) {
+    // The A14 (H11) driver's architecture string table does not contain
+    // "h12g"; its own generation token is "h13g".  Retargeting the clone to
+    // h12g therefore loads as an incompatible image on this generation
+    // (appleneuralengine:59, ENODEV 0x13).
+    return [KRWSysctlString("hw.machine") isEqualToString:@"iPhone13,1"];
 }
 
 static NSLock *KRWLoadJournalLock(void) {
