@@ -69,6 +69,7 @@ COMMON=(
   -fno-ptrauth-objc-isa
   -fno-ptrauth-objc-class-ro
   -fno-ptrauth-objc-interface-sel
+  -fno-ptrauth-calls
   -fmodules
   -mios-version-min=$MIN_IOS
   "${INCLUDES[@]}"
