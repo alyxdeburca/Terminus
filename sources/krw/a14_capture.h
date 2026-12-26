@@ -26,4 +26,21 @@ FOUNDATION_EXPORT BOOL KRWA14CaptureNativeCarrier(
 /// (the A13 clone token) does not appear anywhere in the A14 kernelcache.
 FOUNDATION_EXPORT NSString * _Nullable KRWA14CaptureArchitectureForDevice(void);
 
+/// Logs the ANE device properties the kernel publishes, then returns. Needs no
+/// kernel primitive, no KASLR and no compiler, so it is safe on any target.
+///
+/// This exists because the A14 refusal is not a token-guessing problem. The
+/// 24B156 kernel exposes `TypeANEArchitectureTypeStr`, `ANECPUSubType`,
+/// `ANEHWBoardType`, `ANEVersion` and `ANEMinorVersion` as IOService
+/// properties on the ANE device, and the driver itself logs
+/// "ANE subtype updated to from 0 -> %d". Reading them decides whether the
+/// iPhone13,1 profile (subtype 3, i.e. H12) is one generation low -- the A14
+/// driver's own token table advertises h13g, not h12.
+///
+/// Read the value; do not infer it. Patching a header to match an expectation
+/// is exactly what failed in the arm64e cycle.
+FOUNDATION_EXPORT BOOL KRWA14LogDeviceArchitecture(
+    KRWA14CaptureLog _Nullable logger,
+    NSError * _Nullable * _Nullable error);
+
 NS_ASSUME_NONNULL_END

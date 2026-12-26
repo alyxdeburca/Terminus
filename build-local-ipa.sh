@@ -60,17 +60,16 @@ INCLUDES=(
 )
 
 COMMON=(
-  -target arm64e-apple-ios$MIN_IOS
+  # Plain arm64, deliberately. Nothing in this app uses pointer
+  # authentication, A14 and every supported SoC execute arm64 natively, and
+  # ld64.lld cannot emit ARM64_RELOC_AUTHENTICATED_POINTER at all. A header
+  # patched to claim the arm64e ptrauth ABI installs and then crashes in dyld,
+  # because the code links __stubs/__la_symbol_ptr rather than
+  # __auth_stubs/__auth_got. An honest arm64 binary is what actually runs.
+  -target arm64-apple-ios$MIN_IOS
   -isysroot "$SDK"
   -O2 -DNDEBUG
   -fobjc-arc
-  # ld64.lld cannot process ARM64_RELOC_AUTHENTICATED_POINTER relocations.
-  # Disabling ptrauth on the ObjC metadata pointers it touches makes clang
-  # emit plain ARM64_RELOC_UNSIGNED instead, which the linker handles.
-  -fno-ptrauth-objc-isa
-  -fno-ptrauth-objc-class-ro
-  -fno-ptrauth-objc-interface-sel
-  -fno-ptrauth-calls
   -fmodules
   -mios-version-min=$MIN_IOS
   "${INCLUDES[@]}"
@@ -107,30 +106,26 @@ echo "  LD64 $LD64"
   -framework UIKit -framework Foundation -framework IOKit \
   -framework CoreFoundation -framework Security -framework SystemConfiguration \
   -lcompression -lz \
-  -Wl,-arch,arm64e \
+  -Wl,-arch,arm64 \
   -Wl,-platform_version,ios,$MIN_IOS,$MIN_IOS \
   -Wl,-e,_main \
   -o "$APP/Terminus"
 
-# ld64.lld drops the arm64e CPU subtype when writing the output header: the
-# code is compiled for arm64e (input .o files carry CPU_SUBTYPE_ARM64E = 2)
-# but the linked header declares CPU_SUBTYPE_ARM64_ALL = 0. Restore it, and
-# verify rather than assume.
+# Assert the header rather than rewriting it. ld64.lld writes what was asked
+# for, so a mismatch here means the flags above drifted -- not something to
+# paper over with a byte patch (that is exactly what failed on hardware).
 python3 - "$APP/Terminus" <<'PYEOF'
 import struct, sys
 path = sys.argv[1]
-with open(path, "r+b") as f:
-    hdr = f.read(12)
-    magic, cputype, cpusubtype = struct.unpack("<Iii", hdr)
-    if magic not in (0xfeedfacf, 0xcffaedfe):
-        sys.exit("not a Mach-O 64 file: magic=%08x" % magic)
-    if cputype != 0x0100000c:
-        sys.exit("unexpected cputype: %d" % cputype)
-    f.seek(8)
-    f.write(struct.pack("<i", 2))
-    f.seek(0)
-    check = struct.unpack("<Iii", f.read(12))[2]
-print("cpusubtype: 0 -> %d (CPU_SUBTYPE_ARM64E)" % check)
+with open(path, "rb") as f:
+    magic, cputype, cpusubtype = struct.unpack("<Iii", f.read(12))
+if magic != 0xfeedfacf:
+    sys.exit("not a Mach-O 64 little-endian file: magic=%08x" % magic)
+if cputype != 0x0100000c:
+    sys.exit("unexpected cputype: %#x (want 0x0100000c ARM64)" % cputype)
+if cpusubtype != 0:
+    sys.exit("unexpected cpusubtype: %#x (want 0 CPU_SUBTYPE_ARM64_ALL)" % cpusubtype)
+print("header: arm64 / cpusubtype 0x%08x (ARM64_ALL)" % cpusubtype)
 PYEOF
 
 echo "== verify =="
@@ -157,6 +152,17 @@ for k, v in list(d.items()):
 d["CFBundleExecutable"] = "Terminus"
 d["CFBundleName"] = "Terminus"
 d["CFBundleIdentifier"] = bundle_id
+# There is no actool in this toolchain, so src/assets.xcassets is never
+# compiled and no icon keys survive. Without them the home screen shows a
+# blank icon. Loose PNGs plus explicit CFBundleIcons fix that with no new
+# build dependency (see doc section 13.2).
+d["CFBundleIconFiles"] = ["appicon60x60"]
+d["CFBundleIcons"] = {
+    "CFBundlePrimaryIcon": {
+        "CFBundleIconFiles": ["appicon60x60"],
+        "CFBundleIconName": "AppIcon",
+    }
+}
 missing = [k for k in ("CFBundleExecutable", "CFBundleIdentifier", "CFBundleName")
            if not d.get(k) or str(d[k]).startswith("$(")]
 if missing:
@@ -166,6 +172,10 @@ print("Info.plist: CFBundleIdentifier=%s CFBundleExecutable=%s"
       % (d["CFBundleIdentifier"], d["CFBundleExecutable"]))
 PYEOF
 for t in "$REPO"/resources/*.hwx; do cp "$t" "$APP/"; done
+for p in "$REPO"/resources/appicon*.png; do
+  [ -f "$p" ] || die "icon PNG missing from resources/"
+  cp "$p" "$APP/"
+done
 printf 'APPL????' > "$APP/PkgInfo"
 
 echo "== package =="

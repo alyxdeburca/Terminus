@@ -22,6 +22,7 @@ static NSString *SystemValue(const char *name)
 @interface TerminusViewController : UIViewController
 @property(nonatomic) UITextView *output;
 @property(nonatomic) UIButton *runButton;
+@property(nonatomic) UIButton *captureButton;
 @property(nonatomic) NSMutableArray<NSString *> *pendingLogs;
 @property(nonatomic) BOOL logFlushPending;
 @property(nonatomic) BOOL running;
@@ -63,7 +64,23 @@ static NSString *SystemValue(const char *name)
     [self.runButton addTarget:self action:@selector(run)
              forControlEvents:UIControlEventTouchUpInside];
 
+    // A sideloaded app cannot be given a launch argument from the home screen,
+    // so --a14-capture needs a button. Kept separate from RUN TESTS on
+    // purpose: that stays a pure verification path and must not mix a
+    // bring-up diagnostic into its pass/fail.
+    self.captureButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.captureButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.captureButton.backgroundColor = UIColor.darkGrayColor;
+    self.captureButton.tintColor = UIColor.whiteColor;
+    self.captureButton.titleLabel.font = [UIFont monospacedSystemFontOfSize:13
+                                                                    weight:UIFontWeightSemibold];
+    [self.captureButton setTitle:@"CAPTURE A14 CARRIER"
+                        forState:UIControlStateNormal];
+    [self.captureButton addTarget:self action:@selector(capture)
+                 forControlEvents:UIControlEventTouchUpInside];
+
     [self.view addSubview:self.output];
+    [self.view addSubview:self.captureButton];
     [self.view addSubview:self.runButton];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
@@ -72,7 +89,12 @@ static NSString *SystemValue(const char *name)
                                                   constant:12],
         [self.output.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor
                                                    constant:-12],
-        [self.output.bottomAnchor constraintEqualToAnchor:self.runButton.topAnchor],
+        [self.output.bottomAnchor constraintEqualToAnchor:self.captureButton.topAnchor],
+        [self.captureButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
+        [self.captureButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
+        [self.captureButton.heightAnchor constraintEqualToConstant:36],
+        [self.runButton.topAnchor constraintEqualToAnchor:self.captureButton.bottomAnchor
+                                                 constant:8],
         [self.runButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
         [self.runButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
         [self.runButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor
@@ -148,6 +170,65 @@ static NSString *SystemValue(const char *name)
         self.runButton.enabled = status != KRWStatusOK;
         [self.runButton setTitle:status == KRWStatusOK ? @"PASS" : @"TRY AGAIN"
                          forState:UIControlStateNormal];
+        self.captureButton.enabled = YES;
+    });
+}
+
+// Log the ANE device properties the kernel publishes. Shared by the button and
+// by --ane-properties; must run off the main thread.
+- (void)performDeviceArchitectureLog
+{
+    [self appendStage:@"ANE PROPERTIES"];
+    [self append:@"Reading the ANE device properties the kernel publishes. \
+This is the value the A14 carrier question turns on."];
+    NSError *propertyError = nil;
+    BOOL read = KRWA14LogDeviceArchitecture(^(NSString *line) {
+        [self appendLog:line];
+    }, &propertyError);
+    [self append:read
+        ? @"Read complete. Compare TypeANEArchitectureTypeStr and \
+ANECPUSubType against the iphone13,1-24B156 row (hwxCPUSubtype = 3, i.e. H12)."
+        : [NSString stringWithFormat:@"Property read failed: %@",
+            propertyError.localizedDescription ?: @"unknown"]];
+    [self finish:read ? KRWStatusOK : KRWStatusPrimitiveFailed];
+}
+
+- (void)capture
+{
+    if (self.running) return;
+    self.running = YES;
+    self.runButton.enabled = NO;
+    self.captureButton.enabled = NO;
+    self.output.text = self.headerText;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Step 1: read what the kernel says the ANE is. Cheap, no side
+        // effects, and it decides how to read step 2.
+        [self appendStage:@"ANE PROPERTIES"];
+        NSError *propertyError = nil;
+        BOOL read = KRWA14LogDeviceArchitecture(^(NSString *line) {
+            [self appendLog:line];
+        }, &propertyError);
+        if (!read) {
+            [self append:[NSString stringWithFormat:
+                @"Property read failed: %@",
+                propertyError.localizedDescription ?: @"unknown"]];
+        }
+
+        // Step 2: ask the compiler for an artifact per candidate token.
+        [self appendStage:@"A14 CAPTURE"];
+        NSError *captureError = nil;
+        BOOL captured = KRWA14CaptureNativeCarrier(
+            nil, ^(NSString *line) {
+                [self appendLog:line];
+            }, &captureError);
+        [self append:captured
+            ? @"Captured. Pull the a14-capture-*.hwx files from this app's \
+Documents folder (Files app / AFC) and inspect them with \
+tools/model_building/inspect_desc_extended."
+            : [NSString stringWithFormat:@"Capture failed: %@",
+                captureError.localizedDescription ?: @"unknown"]];
+        [self finish:(read || captured) ? KRWStatusOK : KRWStatusPrimitiveFailed];
     });
 }
 
@@ -163,11 +244,23 @@ static NSString *SystemValue(const char *name)
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+        // Log the ANE device properties before touching the kernel primitive.
+        // This is a read, not a patch: the A14 refusal hinges on which ANE
+        // generation the device reports, and the kernel publishes that
+        // directly. Needs no KASLR, safe on any target.
+        if ([arguments containsObject:@"--ane-properties"]) {
+            [self performDeviceArchitectureLog];
+            return;
+        }
         // Capture an A14-native carrier before touching the kernel primitive.
         // This exists because the clone transport discards the compiler's
         // output, so an A14 artifact cannot be obtained from a normal run.
         // It needs no kernel primitive and is safe to run on any target.
         if ([arguments containsObject:@"--a14-capture"]) {
+            NSError *propertyError = nil;
+            KRWA14LogDeviceArchitecture(^(NSString *line) {
+                [self appendLog:line];
+            }, &propertyError);
             [self appendStage:@"A14 CAPTURE"];
             NSError *captureError = nil;
             BOOL captured = KRWA14CaptureNativeCarrier(

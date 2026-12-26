@@ -4,6 +4,7 @@
 #import <objc/message.h>
 #import <string.h>
 #import <sys/sysctl.h>
+#import <IOKit/IOKitLib.h>
 
 // This mirrors the seed at tools/model_building/h18_zero_seed.mil: a 27-op
 // fp16 add chain. The graph size is not arbitrary. The vulnerable plane
@@ -298,4 +299,133 @@ BOOL KRWA14CaptureNativeCarrier(NSString *targetArchitecture,
                                    anyWritten,
                                    (unsigned long)candidates.count]);
     return anyWritten;
+}
+
+#pragma mark - ANE device properties
+
+// Property keys the 24B156 kernel publishes on the ANE IOService node.
+// Verified present in the decompressed exact kernelcache:
+//   ANEDevicePropertyTypeANEArchitectureTypeStr  (the arch token, as a string)
+//   ANEDevicePropertyANECPUSubType               (the HWX subtype word)
+//   ANEDevicePropertyANEHWBoardType
+//   ANEDevicePropertyANEHWBoardSubType
+//   ANEDevicePropertyANEVersion / ANEMinorVersion
+static NSArray<NSString *> *CaptureANEDevicePropertyKeys(void) {
+    return @[
+        @"ANEDevicePropertyTypeANEArchitectureTypeStr",
+        @"ANEDevicePropertyANECPUSubType",
+        @"ANEDevicePropertyANEHWBoardType",
+        @"ANEDevicePropertyANEHWBoardSubType",
+        @"ANEDevicePropertyANEVersion",
+        @"ANEDevicePropertyANEMinorVersion",
+        @"ANEDevicePropertyNumANEs",
+        @"ANEDevicePropertyNumANECores",
+    ];
+}
+
+static NSString *CaptureDescribeProperty(id value) {
+    if (!value) return @"<absent>";
+    if ([value isKindOfClass:NSString.class]) return value;
+    if ([value isKindOfClass:NSNumber.class]) {
+        NSNumber *number = (NSNumber *)value;
+        const char *type = number.objCType;
+        // Print the integer value *and* the raw bits: the architecture fields
+        // are read as 32-bit words by the HWX header, so a decimal that
+        // happens to look right is not enough.
+        if (type && (strcmp(type, "i") == 0 || strcmp(type, "I") == 0 ||
+                     strcmp(type, "q") == 0 || strcmp(type, "Q") == 0 ||
+                     strcmp(type, "l") == 0 || strcmp(type, "L") == 0)) {
+            unsigned long long v = number.unsignedLongLongValue;
+            return [NSString stringWithFormat:@"%llu (0x%llx)", v, v];
+        }
+        return number.description;
+    }
+    if ([value isKindOfClass:NSData.class]) {
+        return [NSString stringWithFormat:@"data<%@>", value];
+    }
+    return [NSString stringWithFormat:@"<%@: %@>",
+                     NSStringFromClass([value class]), value];
+}
+
+BOOL KRWA14LogDeviceArchitecture(KRWA14CaptureLog logger, NSError **error) {
+    KRWA14CaptureLog log = logger ?: ^(NSString *line) { (void)line; };
+    NSString *machine = CaptureSysctl("hw.machine");
+    NSString *build = CaptureSysctl("kern.osversion");
+    log([NSString stringWithFormat:@"A14_PROP BEGIN machine=%@ build=%@",
+                                   machine ?: @"<nil>", build ?: @"<nil>"]);
+
+    // The ANE device node is /arm-io/ane0 on this platform (verified in the
+    // 24B156 kernelcache: "/arm-io/ane0", "ANE0", "AppleGenericANEHAL"). Match
+    // it by path rather than by driver class name, which differs per SoC.
+    io_registry_entry_t node = IORegistryEntryFromPath(
+        kIOMainPortDefault, kIOServicePlane ":/arm-io/ane0");
+    if (node != IO_OBJECT_NULL) {
+        io_name_t name = {0};
+        IORegistryEntryGetName(node, name);
+        log([NSString stringWithFormat:@"A14_PROP node=/arm-io/ane0 (%s)", name]);
+    } else {
+        log(@"A14_PROP /arm-io/ane0 not found; scanning IOService plane");
+        CFMutableDictionaryRef match = IOServiceMatching("IOPlatformDevice");
+        io_iterator_t it = IO_OBJECT_NULL;
+        if (match && IOServiceGetMatchingServices(kIOMainPortDefault, match,
+                                                  &it) == KERN_SUCCESS) {
+            io_object_t svc;
+            while ((svc = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+                io_name_t name = {0};
+                IORegistryEntryGetName(svc, name);
+                if (strncmp(name, "ane", 3) == 0) {
+                    log([NSString stringWithFormat:
+                        @"A14_PROP   candidate %s", name]);
+                    if (!node) node = (io_registry_entry_t)svc;
+                }
+                IOObjectRelease(svc);
+            }
+            IOObjectRelease(it);
+        }
+    }
+
+    if (node == IO_OBJECT_NULL) {
+        log(@"A14_PROP no ANE node found");
+        if (error) *error = CaptureError(21, @"ANE service node not found");
+        return NO;
+    }
+
+    NSArray<NSString *> *keys = CaptureANEDevicePropertyKeys();
+    BOOL any = NO;
+    for (NSString *key in keys) {
+        CFTypeRef value = IORegistryEntryCreateCFProperty(
+            node, (__bridge CFStringRef)key, kCFAllocatorDefault, 0);
+        id object = (__bridge_transfer id)value;
+        if (object) any = YES;
+        log([NSString stringWithFormat:@"A14_PROP   %@ = %@", key,
+            CaptureDescribeProperty(object)]);
+    }
+
+    // The properties may also live on the parent (the platform device). Walk
+    // up a couple of levels so a layout difference between SoCs cannot hide
+    // the value.
+    io_registry_entry_t parent = IO_OBJECT_NULL;
+    if (IORegistryEntryGetParentEntry(node, kIOServicePlane, &parent)
+            == KERN_SUCCESS && parent != IO_OBJECT_NULL) {
+        io_name_t pname = {0};
+        IORegistryEntryGetName(parent, pname);
+        log([NSString stringWithFormat:@"A14_PROP parent=%s", pname]);
+        for (NSString *key in keys) {
+            CFTypeRef value = IORegistryEntryCreateCFProperty(
+                parent, (__bridge CFStringRef)key, kCFAllocatorDefault, 0);
+            id object = (__bridge_transfer id)value;
+            if (object) {
+                log([NSString stringWithFormat:@"A14_PROP   parent.%@ = %@",
+                    key, CaptureDescribeProperty(object)]);
+                any = YES;
+            }
+        }
+        IOObjectRelease(parent);
+    }
+    IOObjectRelease(node);
+    log([NSString stringWithFormat:@"A14_PROP END any=%d", any]);
+    if (!any && error) {
+        *error = CaptureError(22, @"no ANE device properties readable");
+    }
+    return any;
 }
