@@ -1,0 +1,33 @@
+{
+  "addresses": {
+    "host_vm_info64_control_base": "0xfffffff00acac0f0",
+    "host_vm_info64_data_base": "0xfffffff00ad39650",
+    "host_vm_info64_size": "0x1a0",
+    "image_size": "0x3eb4000",
+    "static_kernel_base": "0xfffffff00700c000",
+    "text_exec_base": "0xfffffff00a158000",
+    "text_exec_probe_size": "0x100000",
+    "trace_ring_base": "0xfffffff00ae806f0",
+    "trace_ring_counter": "0xfffffff00ae986f0"
+  },
+  "ane_interface": "com.apple.driver.AppleH11ANEInterface",
+  "build": "24A446",
+  "evidence": {
+    "ane_driver_byte_identical_builds": [
+      "24A437"
+    ],
+    "ane_driver_sha256": "3bd7f02cdef42942e1089fb32453df233f16d768029ccdc486290abc019a5197",
+    "graphics_data_base": "0xfffffff00ae7bcc8",
+    "graphics_data_size": "0x1ca48",
+    "host_stats_signature": "0xfffffff00a1a38a8",
+    "host_stats_variant": "umull",
+    "trace_counter_offset": "0x1ca28",
+    "trace_ring_offset": "0x4a28"
+  },
+  "kernel_sha256": "76e0da7892f11a1ff7265cf217306c1211434682a2f398f6bfd7a042d7611fd4",
+  "machine": "iPhone13,1",
+  "runtime_validated": false,
+  "schema": 1,
+  "status": "candidate",
+  "templates_validated": false
+}
