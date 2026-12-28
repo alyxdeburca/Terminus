@@ -18,6 +18,14 @@ FOUNDATION_EXPORT int krw_kwrite64_exact_noreadback(
 FOUNDATION_EXPORT int krw_transport_quiesce(uint32_t timeout_ms);
 FOUNDATION_EXPORT BOOL krw_uses_socket_carrier(void);
 
+/// Returns the runtime address and size of the 0x40-byte reversible scratch
+/// cell that the socket carrier saves before it reports ready and restores on
+/// deinit. The cell lives in the kernel's static region and is proven unused by
+/// the carrier before it is accepted. A caller may write and read back this
+/// exact range to prove the write path without touching live kernel state.
+FOUNDATION_EXPORT int krw_reversible_scratch_cell(uint64_t *address,
+                                                  uint64_t *size);
+
 /// Returns the runtime kernel address of the PID-hash descriptor that the
 /// exact kernelcache resolver found. Demo uses it to locate processes by PID
 /// without a global process-list address or a device profile.

@@ -3,6 +3,30 @@
 
 #pragma mark - Bundled demo operations
 
+int krw_reversible_scratch_cell(uint64_t *address, uint64_t *size) {
+    NSRecursiveLock *lock = KRWAPILock();
+    [lock lock];
+    @try {
+        KRWContext *context = KRWAPIContext();
+        if (!address || !size) {
+            return KRWAPISetError(KRWStatusInvalidArgument,
+                                  @"missing scratch-cell output");
+        }
+        uint64_t cell = 0;
+        if (!context.primitiveActive ||
+            (cell = context.reversibleScratchBase) == 0) {
+            return KRWAPISetError(KRWStatusNotReady,
+                @"resolved reversible scratch cell is unavailable");
+        }
+        *address = cell;
+        *size = KRWReversibleScratchSpan;
+        KRWAPIClearError();
+        return KRWStatusOK;
+    } @finally {
+        [lock unlock];
+    }
+}
+
 int krw_pid_hash_descriptor(uint64_t *address) {
     NSRecursiveLock *lock = KRWAPILock();
     [lock lock];
